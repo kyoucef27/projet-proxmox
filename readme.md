@@ -560,13 +560,22 @@ REMOTE
 ### Test 3: Round-Robin Load Distribution Across Application Nodes
 ```bash
 ssh root@100.103.85.102 'bash -s' << 'REMOTE'
-echo "=== Sending 20 Sequential Requests Through VIP 192.168.56.100 ==="
-for i in {1..20}; do
-  curl -s -o /dev/null http://192.168.56.100/api/products
-done
+echo "=== 1. HAProxy Balance Algorithm Check ==="
+pct exec 101 -- awk '/^(backend|listen)/{p=$0} /balance/{print p " -> " $0}' /etc/haproxy/haproxy.cfg
 
-echo "=== HAProxy Backend Session Distribution (be-01 vs be-02) ==="
-curl -s "http://192.168.56.100:8404/stats;csv" | awk -F',' '/^backend_api,be-0[12]/ {printf "Node: %-6s | Status: %-4s | Total Sessions (stot): %s\n", $2, $18, $8}'
+echo "=== 2. Baseline Session Counts (Before 40 Requests) ==="
+curl -s "http://192.168.56.100:8404/stats;csv" | awk -F',' '$1=="backend_servers" && $2!="BACKEND" {printf "  Node: %-8s | Status: %-6s | Sessions Before: %s\n", $2, $18, $8}'
+
+echo "=== 3. Sending 40 Sequential API Requests via VIP 192.168.56.100 ==="
+OK_COUNT=0
+for i in $(seq 1 40); do
+  CODE=$(curl -s -o /dev/null -w "%{http_code}" http://192.168.56.100/api/products)
+  [ "$CODE" = "200" ] && OK_COUNT=$((OK_COUNT + 1))
+done
+echo "Completed: $OK_COUNT / 40 requests returned HTTP 200"
+
+echo "=== 4. Post-Test Session Distribution (Expected +20 Each) ==="
+curl -s "http://192.168.56.100:8404/stats;csv" | awk -F',' '$1=="backend_servers" && $2!="BACKEND" {printf "  Node: %-8s | Status: %-6s | Sessions After:  %s\n", $2, $18, $8}'
 REMOTE
 ```
 
