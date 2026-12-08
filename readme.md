@@ -605,18 +605,47 @@ REMOTE
 ### Test 5: Edge Load Balancer Failover (`lb-01` $\rightarrow$ `lb-02` Keepalived VIP)
 ```bash
 ssh root@100.103.85.102 'bash -s' << 'REMOTE'
-echo "=== 1. Stopping MASTER Load Balancer (CT 101 / lb-01) ==="
+check_vip() {
+  local label="$1"
+  local lb1="stopped" lb2="stopped"
+  pct status 101 | grep -q running && lb1=$(pct exec 101 -- ip -4 -br addr show eth0 | awk '{$1=$2=""; print $0}' | xargs)
+  pct status 108 | grep -q running && lb2=$(pct exec 108 -- ip -4 -br addr show eth0 | awk '{$1=$2=""; print $0}' | xargs)
+  echo "[$label] lb-01 (101): $lb1 | lb-02 (108): $lb2"
+}
+
+check_stack() {
+  echo "  -> HTTP /api/products : $(curl -s -o /dev/null -w '%{http_code} (%{time_total}s)' http://192.168.56.100/api/products)"
+  echo "  -> HTTP / (Frontend)  : $(curl -s -o /dev/null -w '%{http_code} (%{time_total}s)' http://192.168.56.100/)"
+  curl -s "http://192.168.56.100:8404/stats;csv" | awk -F',' '$1~/^(backend_servers|fe_shop|fe_ops|postgres_primary)$/ && $2!="BACKEND" && $2!="FRONTEND" {printf "     Pool: %-17s | Node: %-6s | Status: %-6s | Sessions: %s\n", $1, $2, $18, $8}'
+}
+
+echo "=== 1. Baseline State Before Failover ==="
+check_vip "BEFORE"
+check_stack
+
+echo "=== 2. Stopping MASTER Load Balancer (CT 101 / lb-01) ==="
+START_TS=$(date +%s)
 pct stop 101
-sleep 4
+for _ in $(seq 1 10); do
+  pct exec 108 -- ip -4 -br addr show eth0 | grep -q "192.168.56.100" && break
+  sleep 1
+done
+END_TS=$(date +%s)
+echo "VIP moved to lb-02 in $((END_TS - START_TS))s:"
+check_vip "FAILOVER"
+check_stack
 
-echo "=== 2. Verifying Floating VIP 192.168.56.100 Bound to lb-02 (CT 108) ==="
-pct exec 108 -- ip -4 -br addr show eth0
-curl -s -o /dev/null -w "Post-Failover VIP /api/products -> HTTP %{http_code}\n" http://192.168.56.100/api/products
-
-echo "=== 3. Restoring lb-01 (CT 101) ==="
+echo "=== 3. Restoring MASTER Load Balancer (CT 101 / lb-01) ==="
+RESTORE_TS=$(date +%s)
 pct start 101
-sleep 3
-pct exec 101 -- ip -4 -br addr show eth0
+for _ in $(seq 1 15); do
+  pct exec 101 -- ip -4 -br addr show eth0 | grep -q "192.168.56.100" && break
+  sleep 1
+done
+RECLAIM_TS=$(date +%s)
+echo "VIP reclaimed by lb-01 in $((RECLAIM_TS - RESTORE_TS))s:"
+check_vip "RESTORED"
+check_stack
 REMOTE
 ```
 
