@@ -704,6 +704,19 @@ route add 192.168.56.0 mask 255.255.255.0 192.168.56.10
 ```
 
 ---
+### Confirm :8008 Probes Return 200 on db-01 and 503 on db-02
+```bash
+for ip in 192.168.56.105 192.168.56.106; do
+  echo -n "Probe $ip:8008 -> HTTP "
+  curl -s -o /dev/null -w "%{http_code}\n" http://$ip:8008
+done
+
+```
+###
+```bash
+
+
+```
 
 ## 5. Architecture & Migration Summary
 
